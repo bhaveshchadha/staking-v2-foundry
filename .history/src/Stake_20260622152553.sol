@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.0;
+import {
+    SafeERC20
+} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+
+contract Stake is Ownable {
+    using SafeERC20 for IERC20;
+
+    event Staked(address indexed user, uint256 amount);
+
+    event Unstaked(address indexed user, uint256 amount);
+
+    event RewardsClaimed(address indexed user, uint256 amount);
+
+    IERC20 public token;
+    uint256 public constant APR = 10;
+    uint256 public totalStaked;
+
+    mapping(address => uint256) public stakedBalance;
+    mapping(address => uint256) public stakedAt;
+    mapping(address => uint256) public rewardEarned;
+
+    constructor(address tokenAddress) Ownable(msg.sender) {
+        require(tokenAddress != address(0), "Invalid Token");
+        token = IERC20(tokenAddress);
+    }
+
+    function fundRewards(uint256 amount) external onlyOwner {
+        require(amount > 0, "Amount can't be 0");
+        token.safeTransferFrom(msg.sender, address(this), amount);
+    }
+
+    //     stake tokens
+
+    function stake(uint256 amount) public {
+        require(amount > 0, "Amount can't be 0");
+        require(
+            token.allowance(msg.sender, address(this)) >= amount,
+            "Approve tokens first"
+        );
+
+        if (stakedBalance[msg.sender] != 0) {
+            updateRewards(msg.sender);
+        }
+
+        stakedBalance[msg.sender] += amount;
+        totalStaked += amount;
+        stakedAt[msg.sender] = block.timestamp;
+
+        bool success = token.safeTransferFrom(
+            msg.sender,
+            address(this),
+            amount
+        );
+        require(success, "Token transfer failed");
+
+        emit Staked(msg.sender, amount);
+    }
+
+    // unstake tokens
+
+    function unStake() public {
+        require(stakedBalance[msg.sender] != 0, "No stake to Unstake");
+        updateRewards(msg.sender);
+        uint256 amount = stakedBalance[msg.sender] + rewardEarned[msg.sender];
+        require(
+            amount <= token.balanceOf(address(this)),
+            "Contract has insufficient tokens currently"
+        );
+        totalStaked -= stakedBalance[msg.sender];
+        stakedBalance[msg.sender] = 0;
+        rewardEarned[msg.sender] = 0;
+        bool success = token.safeTransfer(msg.sender, amount);
+        require(success, "Token transfer failed");
+        emit Unstaked(msg.sender, amount);
+    }
+    // claim rewards on them
+    function claimRewards() public {
+        require(stakedBalance[msg.sender] != 0, "No stake to Claim rewards");
+        updateRewards(msg.sender);
+        require(
+            (rewardEarned[msg.sender]) <= token.balanceOf(address(this)),
+            "Contract has insufficient tokens currently"
+        );
+
+        uint256 amount = rewardEarned[msg.sender];
+        rewardEarned[msg.sender] = 0;
+        stakedAt[msg.sender] = block.timestamp;
+        bool success = token.safeTransfer(msg.sender, amount);
+        require(success, "Token transfer failed");
+        emit RewardsClaimed(msg.sender, amount);
+    }
+    // calculate reward
+    function updateRewards(address user) internal {
+        rewardEarned[user] +=
+            (stakedBalance[user] * APR * (block.timestamp - stakedAt[user])) /
+            (365 days * 100);
+    }
+}
